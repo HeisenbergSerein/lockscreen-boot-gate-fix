@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<MIUI_Theme_Values>
+    <integer name="config_keyguardDrawnTimeoutOnBoot" package="android">30000</integer>
+</MIUI_Theme_Values>

@@ -1,0 +1,13 @@
+schemaVersion: 1
+id: lockscreen-boot-gate-fix
+name: 锁屏开机握手修复（主题层）
+summary: 修复 HyperOS 开机先露桌面再显示锁屏：主题层把开机等锁屏上限由 5 秒改到 30 秒，画好立刻撤，不挂载、零常驻。
+description: README.md
+license: MITNC
+homepage: https://github.com/HeisenbergSerein/lockscreen-boot-gate-fix
+support: https://github.com/HeisenbergSerein/lockscreen-boot-gate-fix/issues
+tags: [hyperos, lockscreen, boot]
+metamodule: false
+authors:
+  - name: HeisenbergSerein
+    url: https://github.com/HeisenbergSerein

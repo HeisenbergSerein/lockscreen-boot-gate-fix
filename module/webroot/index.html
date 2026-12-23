@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>锁屏开机握手修复</title>
+  <style>
+    :root{--bg:#f5f7fa;--card:#fff;--text:#1a1d24;--muted:#5c6473;--border:#dfe4ec;--primary:#2563eb;--code:#f0f3f8}
+    @media (prefers-color-scheme:dark){:root{--bg:#0f131a;--card:#181e29;--text:#e5e9f0;--muted:#9aa4b5;--border:#2a3342;--primary:#3b82f6;--code:#11161f}}
+    *{box-sizing:border-box}
+    body{margin:0;padding:16px;font-family:-apple-system,Roboto,"Helvetica Neue",Arial,sans-serif;background:var(--bg);color:var(--text);line-height:1.5}
+    .container{max-width:720px;margin:0 auto}
+    .card{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:16px}
+    h1{margin:0 0 6px;font-size:18px}
+    .subtitle{font-size:13px;color:var(--muted)}
+    .actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}
+    button{width:100%;border:none;border-radius:10px;padding:11px 16px;font-size:14px;font-weight:600;cursor:pointer}
+    button:disabled{opacity:.6}
+    .btn-primary{background:var(--primary);color:#fff}
+    .btn-secondary{background:var(--code);color:var(--text);border:1px solid var(--border)}
+    .hidden{display:none}
+    .status{margin-top:14px;padding:10px 12px;border-radius:10px;font-size:13px;border:1px solid var(--border);background:var(--code)}
+    .status.ok{border-color:#34d399}.status.warn{border-color:#fbbf24}.status.err{border-color:#f87171}
+    pre{margin:14px 0 0;padding:12px;background:var(--code);border-radius:10px;font-size:12px;white-space:pre-wrap;word-break:break-all;-webkit-user-select:text;user-select:text}
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="card">
+      <h1>锁屏开机握手修复（v1.2）</h1>
+      <p class="subtitle">打开即只读检测修复还在不在；失效时可一键修复。零常驻，关掉页面即退出。</p>
+      <div id="statusBox" class="status">正在检测…</div>
+      <div class="actions">
+        <button id="fixBtn" type="button" class="btn-primary hidden">一键修复</button>
+        <button id="recheckBtn" type="button" class="btn-secondary">重新检测</button>
+      </div>
+      <pre id="output" class="hidden"></pre>
+    </div>
+  </div>
+
+  <script type="module">
+    const $ = id => document.getElementById(id);
+    const statusBox = $('statusBox'), fixBtn = $('fixBtn'), recheckBtn = $('recheckBtn'), output = $('output');
+    const FALLBACK_DIR = '/data/adb/modules/lockscreen-boot-gate-fix';
+    const sleep = ms => new Promise(r => setTimeout(r, ms));
+    let official, importFailed = false, checkLegacy = false, busy = false;
+    const setStatus = (kind, msg) => { statusBox.className = 'status ' + kind; statusBox.textContent = msg; };
+    const norm = r => typeof r === 'string'
+      ? { errno: 0, stdout: r, stderr: '' }
+      : { errno: r?.errno ?? r?.code ?? 0, stdout: r?.stdout ?? r?.out ?? '', stderr: r?.stderr ?? r?.err ?? '' };
+    const withTimeout = (p, ms) => Promise.race([p,
+      new Promise((_, reject) => setTimeout(() => reject(new Error(`执行超时（超过 ${ms / 1000} 秒未返回）`)), ms))]);
+    const setBusy = v => { busy = v; fixBtn.disabled = v; recheckBtn.disabled = v; };
+
+    async function loadOfficial() {
+      if (official !== undefined) return official;
+      try { official = await import('./kernelsu.js'); if (!official?.exec) importFailed = true; }
+      catch { official = null; importFailed = true; } // 命令未发出，修复才允许走旧式
+      return official;
+    }
+
+    // 旧式 ksu.exec 回调兜底（APatch 等宿主），约 15 行
+    function legacyExec(command, ms) {
+      return withTimeout(new Promise((resolve, reject) => {
+        const name = `exec_callback_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+        let done = false;
+        const finish = v => { if (!done) { done = true; delete window[name]; resolve(norm(v)); } };
+        window[name] = (errno, stdout, stderr) => finish({ errno, stdout, stderr });
+        try {
+          const ret = ksu.exec(command, '{}', name);
+          if (ret?.then) ret.then(v => v != null && finish(v), reject);
+          else if (ret != null) finish(ret);
+        } catch (e) { delete window[name]; reject(e); }
+      }), ms);
+    }
+
+    async function moduleDir() {
+      const lib = await loadOfficial();
+      try {
+        const dir = JSON.parse(lib?.moduleInfo ? lib.moduleInfo() : ksu.moduleInfo()).moduleDir;
+        if (/^\/data\/adb\/modules\/[A-Za-z0-9._-]+$/.test(dir)) return dir;
+      } catch {}
+      return FALLBACK_DIR;
+    }
+
+    // check 只读：官方超时/拒绝可回落旧式重跑，无副作用
+    async function runCheck() {
+      const cmd = `sh ${await moduleDir()}/action.sh check`;
+      const lib = await loadOfficial();
+      if (lib?.exec && !checkLegacy) {
+        try { return norm(await withTimeout(lib.exec(cmd), 10000)); }
+        catch { checkLegacy = true; }
+      }
+      return legacyExec(cmd, 10000);
+    }
+    const parseStatus = stdout => stdout.match(/STATUS=(disabled|ok|broken|missing)/)?.[1];
+
+    async function check() {
+      if (busy) return;
+      setBusy(true);
+      fixBtn.classList.add('hidden');
+      setStatus('', '正在检测…');
+      try {
+        const status = parseStatus((await runCheck()).stdout);
+        if (status === 'ok') setStatus('ok', '文件层生效：开机等锁屏上限 30 秒在位，不用处理。换主题后回来再看一眼即可。');
+        else if (status === 'disabled') setStatus('err', '主题机制被禁用，修复不会生效。先解除主题禁用，再点重新检测。');
+        else if (status === 'broken' || status === 'missing') {
+          setStatus('warn', (status === 'missing' ? '未安装/已失效：修复文件不在了' : '已失效：修复不在了') + '（多半是换主题/恢复默认清掉的）。点一键修复补回，修完重启验收。');
+          fixBtn.classList.remove('hidden');
+        } else setStatus('err', '检测无结果：action.sh check 未返回状态。');
+      } catch (err) {
+        setStatus('err', '检测失败：' + (err?.message || err));
+      } finally { setBusy(false); }
+    }
+
+    // 写入超时/拒绝后禁止重跑：轮询只读 check，每秒一次、上限 15 秒
+    async function pollUntilOk() {
+      for (let i = 0; i < 15; i++) {
+        await sleep(1000);
+        try { if (parseStatus((await runCheck()).stdout) === 'ok') return true; } catch {}
+      }
+      return false;
+    }
+
+    async function fix() {
+      if (busy) return;
+      setBusy(true);
+      setStatus('', '正在修复…');
+      try {
+        const cmd = `sh ${await moduleDir()}/action.sh`;
+        const lib = await loadOfficial();
+        let result = null;
+        if (lib?.exec && !importFailed) {
+          // 写入只发一次：官方超时/拒绝不回落旧式重跑，改轮询 check 确认
+          try { result = norm(await withTimeout(lib.exec(cmd), 15000)); }
+          catch { checkLegacy = true; }
+        } else {
+          // 只有 import 失败（命令未发出）才走旧式修复；其超时同样只轮询不重跑
+          try { result = await legacyExec(cmd, 15000); } catch {}
+        }
+        if (result) {
+          output.textContent = (result.stdout + result.stderr).trim();
+          output.classList.remove('hidden');
+          setBusy(false);
+          await check();
+        } else if (await pollUntilOk()) {
+          setStatus('ok', '已修复：文件层生效。重启验收：不露桌面、锁屏画好即显示。');
+          fixBtn.classList.add('hidden');
+        } else {
+          setStatus('warn', '结果未知：修复命令已发出但未确认生效，不要重复点。稍后点 Action 或重新检测确认。');
+          fixBtn.classList.add('hidden');
+        }
+      } catch (err) {
+        setStatus('err', '修复失败：' + (err?.message || err));
+      } finally { setBusy(false); }
+    }
+
+    fixBtn.addEventListener('click', fix);
+    recheckBtn.addEventListener('click', check);
+    check();
+  </script>
+</body>
+</html>

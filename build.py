@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""确定性打包：产物恰含 module.prop、action.sh、uninstall.sh、framework-res.payload。"""
+"""确定性打包：产物恰含 module.prop、action.sh、uninstall.sh、framework-res.payload、webroot 三文件。"""
 import hashlib
 import io
 import zipfile
@@ -36,6 +36,9 @@ def main():
         ("action.sh", (ROOT / "module" / "action.sh").read_bytes(), 0o100770),
         ("uninstall.sh", (ROOT / "module" / "uninstall.sh").read_bytes(), 0o100770),
         ("framework-res.payload", payload),
+        ("webroot/index.html", (ROOT / "module" / "webroot" / "index.html").read_bytes()),
+        ("webroot/kernelsu.js", (ROOT / "module" / "webroot" / "kernelsu.js").read_bytes()),
+        ("webroot/LICENSE-kernelsu.txt", (ROOT / "module" / "webroot" / "LICENSE-kernelsu.txt").read_bytes()),
     ]))
     print(out.name, out.stat().st_size, hashlib.sha256(out.read_bytes()).hexdigest())
 

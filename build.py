@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""确定性打包：产物恰含 module.prop、action.sh、framework-res.payload。"""
+"""确定性打包：产物恰含 module.prop、action.sh、uninstall.sh、framework-res.payload。"""
 import hashlib
 import io
 import zipfile
@@ -34,6 +34,7 @@ def main():
     out.write_bytes(stored_zip([
         ("module.prop", (ROOT / "module" / "module.prop").read_bytes()),
         ("action.sh", (ROOT / "module" / "action.sh").read_bytes(), 0o100770),
+        ("uninstall.sh", (ROOT / "module" / "uninstall.sh").read_bytes(), 0o100770),
         ("framework-res.payload", payload),
     ]))
     print(out.name, out.stat().st_size, hashlib.sha256(out.read_bytes()).hexdigest())

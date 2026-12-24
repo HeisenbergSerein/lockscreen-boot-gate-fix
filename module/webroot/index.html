@@ -27,11 +27,14 @@
 <body>
   <div class="container">
     <div class="card">
-      <h1>锁屏开机握手修复（v1.2）</h1>
-      <p class="subtitle">打开即只读检测修复还在不在；失效时可一键修复。零常驻，关掉页面即退出。</p>
+      <h1>锁屏开机握手修复（v2.1 RRO）</h1>
+      <p class="subtitle">打开即只读检测 RRO 状态；未装/失效可一键写入，写入后重启生效。零常驻，关掉页面即退出。</p>
       <div id="statusBox" class="status">正在检测…</div>
       <div class="actions">
-        <button id="fixBtn" type="button" class="btn-primary hidden">一键修复</button>
+        <button id="fixBtn" type="button" class="btn-primary hidden">一键写入 RRO</button>
+        <button id="removeBtn" type="button" class="btn-secondary hidden">移除 RRO</button>
+        <button id="unthemeBtn" type="button" class="btn-secondary hidden">移除主题层</button>
+        <button id="rethemeBtn" type="button" class="btn-secondary hidden">恢复主题层（回滚）</button>
         <button id="recheckBtn" type="button" class="btn-secondary">重新检测</button>
       </div>
       <pre id="output" class="hidden"></pre>
@@ -40,7 +43,8 @@
 
   <script type="module">
     const $ = id => document.getElementById(id);
-    const statusBox = $('statusBox'), fixBtn = $('fixBtn'), recheckBtn = $('recheckBtn'), output = $('output');
+    const statusBox = $('statusBox'), fixBtn = $('fixBtn'), removeBtn = $('removeBtn'), unthemeBtn = $('unthemeBtn'), rethemeBtn = $('rethemeBtn'), recheckBtn = $('recheckBtn'), output = $('output');
+    const allBtns = [fixBtn, removeBtn, unthemeBtn, rethemeBtn, recheckBtn];
     const FALLBACK_DIR = '/data/adb/modules/lockscreen-boot-gate-fix';
     const sleep = ms => new Promise(r => setTimeout(r, ms));
     let official, importFailed = false, checkLegacy = false, busy = false;
@@ -50,7 +54,7 @@
       : { errno: r?.errno ?? r?.code ?? 0, stdout: r?.stdout ?? r?.out ?? '', stderr: r?.stderr ?? r?.err ?? '' };
     const withTimeout = (p, ms) => Promise.race([p,
       new Promise((_, reject) => setTimeout(() => reject(new Error(`执行超时（超过 ${ms / 1000} 秒未返回）`)), ms))]);
-    const setBusy = v => { busy = v; fixBtn.disabled = v; recheckBtn.disabled = v; };
+    const setBusy = v => { busy = v; allBtns.forEach(b => b.disabled = v); };
 
     async function loadOfficial() {
       if (official !== undefined) return official;
@@ -93,41 +97,55 @@
       }
       return legacyExec(cmd, 10000);
     }
-    const parseStatus = stdout => stdout.match(/STATUS=(disabled|ok|broken|missing)/)?.[1];
+    const parseStatus = stdout => stdout.match(/STATUS=(active|pending|broken|missing)/)?.[1];
+    const parseTheme = stdout => stdout.match(/THEME=(present|absent)/)?.[1];
 
     async function check() {
       if (busy) return;
       setBusy(true);
-      fixBtn.classList.add('hidden');
+      allBtns.forEach(b => b.classList.add('hidden'));
+      recheckBtn.classList.remove('hidden');
       setStatus('', '正在检测…');
       try {
-        const status = parseStatus((await runCheck()).stdout);
-        if (status === 'ok') setStatus('ok', '文件层生效：开机等锁屏上限 30 秒在位，不用处理。换主题后回来再看一眼即可。');
-        else if (status === 'disabled') setStatus('err', '主题机制被禁用，修复不会生效。先解除主题禁用，再点重新检测。');
-        else if (status === 'broken' || status === 'missing') {
-          setStatus('warn', (status === 'missing' ? '未安装/已失效：修复文件不在了' : '已失效：修复不在了') + '（多半是换主题/恢复默认清掉的）。点一键修复补回，修完重启验收。');
+        const out = (await runCheck()).stdout;
+        const status = parseStatus(out), theme = parseTheme(out);
+        const themeNote = theme === 'present' ? '主题层修复仍在。' : '';
+        if (status === 'active') {
+          setStatus('ok', '生效中：RRO 已注册启用，开机等锁屏上限 30 秒。' + themeNote + (theme === 'present' ? '可移除主题层做单层验收。' : ''));
+          removeBtn.classList.remove('hidden');
+        } else if (status === 'pending') {
+          setStatus('warn', '已写入待重启：RRO 文件在位，重启后注册生效。' + themeNote);
+          removeBtn.classList.remove('hidden');
+        } else if (status === 'broken') {
+          setStatus('warn', '失效：落点文件异常或注册异常。点一键写入重新查门处理。' + themeNote);
+          fixBtn.classList.remove('hidden');
+        } else if (status === 'missing') {
+          setStatus('warn', '未装：RRO 不在。点一键写入，查门全过才写分区，写完重启生效。' + themeNote);
           fixBtn.classList.remove('hidden');
         } else setStatus('err', '检测无结果：action.sh check 未返回状态。');
+        if (theme === 'present') unthemeBtn.classList.remove('hidden');
+        else if (status !== 'active') rethemeBtn.classList.remove('hidden');
       } catch (err) {
         setStatus('err', '检测失败：' + (err?.message || err));
       } finally { setBusy(false); }
     }
 
     // 写入超时/拒绝后禁止重跑：轮询只读 check，每秒一次、上限 15 秒
-    async function pollUntilOk() {
+    async function pollUntilOk(sub) {
       for (let i = 0; i < 15; i++) {
         await sleep(1000);
-        try { if (parseStatus((await runCheck()).stdout) === 'ok') return true; } catch {}
+        try { const out = (await runCheck()).stdout, st = parseStatus(out), th = parseTheme(out);
+        if (sub === 'remove' ? st === 'missing' : sub === 'untheme' ? th === 'absent' : sub === 'retheme' ? th === 'present' : (st === 'pending' || st === 'active')) return true; } catch {}
       }
       return false;
     }
 
-    async function fix() {
+    async function fix(sub) {
       if (busy) return;
       setBusy(true);
-      setStatus('', '正在修复…');
+      setStatus('', '正在处理…');
       try {
-        const cmd = `sh ${await moduleDir()}/action.sh`;
+        const cmd = `sh ${await moduleDir()}/action.sh` + (sub ? ' ' + sub : '');
         const lib = await loadOfficial();
         let result = null;
         if (lib?.exec && !importFailed) {
@@ -143,8 +161,8 @@
           output.classList.remove('hidden');
           setBusy(false);
           await check();
-        } else if (await pollUntilOk()) {
-          setStatus('ok', '已修复：文件层生效。重启验收：不露桌面、锁屏画好即显示。');
+        } else if (await pollUntilOk(sub)) {
+          setStatus('ok', '已完成，点重新检测确认状态。写入/移除 RRO 均需重启后生效。');
           fixBtn.classList.add('hidden');
         } else {
           setStatus('warn', '结果未知：修复命令已发出但未确认生效，不要重复点。稍后点 Action 或重新检测确认。');
@@ -155,7 +173,10 @@
       } finally { setBusy(false); }
     }
 
-    fixBtn.addEventListener('click', fix);
+    fixBtn.addEventListener('click', () => fix(''));
+    removeBtn.addEventListener('click', () => fix('remove'));
+    unthemeBtn.addEventListener('click', () => fix('untheme'));
+    rethemeBtn.addEventListener('click', () => fix('retheme'));
     recheckBtn.addEventListener('click', check);
     check();
   </script>

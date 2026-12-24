@@ -1,39 +1,59 @@
-# 锁屏开机握手修复（主题层）
+# 锁屏开机握手修复（RRO）
 
-修复 HyperOS 开机先露桌面、随后才显示锁屏的问题。
+修复 HyperOS 开机先露桌面、随后才显示锁屏的问题。v2.0 起改用静态 RRO（运行时资源覆盖包），换主题不再清掉修复。
 
 ## 原理
 
 开机时桌面与锁屏同时准备。系统最多等锁屏 5 秒，超时就撤掉开机动画；模块多、SystemUI 冷启动慢时锁屏没画好，桌面会先露出来且可点击。
 
-本模块通过主题层把开机等待上限从 5 秒改到 30 秒。锁屏画好立刻撤动画，不等满 30 秒；日常唤醒的等待值不变。
+本模块写入一个静态 RRO，把开机等待上限从 5 秒改到 30 秒。锁屏画好立刻撤动画，不等满 30 秒；日常唤醒的等待值不变。RRO 只含一个整数 `config_keyguardDrawnTimeoutOnBoot=30000`，无代码。
+
+## 版本说明
+
+- **v2.1（versionCode 6，RRO 线，主推）**：主题层回滚改真合并（保留其他主题值），合并打包零依赖 `zip` 工具。
+- **v1.3（versionCode 5，主题线热修）**：修 v1.2 在部分设备（busybox 无 `zip` applet）上一键修复报 `zip: applet not found`、合并打包失败的问题；合并改纯 shell/awk 写 stored zip，不再依赖 `zip` 工具，`unzip` 多候选探测兜底。适合 RRO 查门不过或不想写分区的设备。
 
 ## 安装、检测与卸载
 
-1. 在 KernelSU 安装模块 zip。
-2. 点模块的 Action：先检测，失效/未装自动修复，看到「已修复」。
-3. 重启验收：不露桌面、盲点打不开应用、锁屏画好即显示。
+1. 在 KernelSU 安装模块 zip（同 id 升级 v1.x 即可，主题层文件不会被自动删除）。
+2. 点模块的 Action 或打开模块页面：一键写入，查门全过才写分区，看到「已写入」。
+3. 重启验收：不露桌面、盲点打不开应用、锁屏画好即显示。页面状态变「生效中」。
+4. 确认 RRO 生效后，可在模块页面「移除主题层」做单层验收；回滚可「恢复主题层」。
 
-之后随时点 Action、或打开模块页面（WebUI，打开即检测、失效一键修复）即可检测修复还在不在：文件层生效（主题机制未禁用、zip 完整、双条目整数在位、上下文一致）只报告、不重写；换主题/恢复默认清掉后点 Action 自动补回。主题机制被禁用时只报告、不写入。
+状态三态：未装 / 已写入待重启 / 生效中，另有失效报告。检测只读（文件哈希 + overlay 注册状态）。
 
-卸载模块即恢复原厂：恢复安装前的主题文件备份，或删除本模块写入的文件，重启后回到原厂 5 秒。换主题后文件已是新主题的则不动它。
+卸载模块即删除 RRO（只删哈希一致的文件），重启后退回原厂 5 秒。
+
+## 查门（任一不过一字不写）
+
+snapshot 合并中、verity 设备在位、overlay 登记配置 `config.xml` 存在、落点同名异物、覆盖包名不唯一、remount rw 失败，全部中止且不写入。写入走临时名，权限/上下文照邻居 RRO，sync 后读回哈希一致才落位，随后恢复只读。
 
 ## 特性
 
 - 不挂载、零自启动、零常驻、零唤醒、零联网
 - 手动点 Action 或打开模块页面才运行，关掉即退出；检测只读
-- 只写 `/data/system/theme/framework-res` 一个文件，写坏自动退回原厂值
-- 已有主题文件时先备份再合并，不覆盖其他主题值
+- 只写 `/mnt/vendor/mi_ext/product/overlay/BootGateOverlay.apk` 一个文件
 
-## 已知限制
+## 已知限制（请先读）
 
-- 换主题或恢复默认主题可能清掉写入的文件，点 Action 检测到失效会自动修复。
+- 本 RRO 的 targetSdk 为 28，靠的是系统对旧式静态 RRO 不查 overlayable 登记的**遗留行为，不是官方承诺**；ROM 大更新后可能失效，失效时点 Action 检测会报告。
+- 刷机/OTA 后 RRO 可能被清掉或分区校验变化，刷完重跑一次 Action 即可；增量 OTA 前建议先卸载模块。
 - 壁纸先于完整锁屏一闪而过是内容层时序问题，本模块不处理这一项。
-- 适用于 HyperOS。主题机制被禁用时工具会中止且不写入。
+- 适用于 HyperOS 且落点目录为 mi_ext 的 product/overlay 的机型；查门不过会中止不写。
+
+## 救砖删除路径
+
+若写入后开机异常，在 recovery/终端删除该文件即可恢复原厂：
+
+```sh
+mount -o remount,rw /mnt/vendor/mi_ext
+rm -f /mnt/vendor/mi_ext/product/overlay/BootGateOverlay.apk
+sync
+```
 
 ## 源码与打包
 
-模块源码在 `module/`，其中 `payload-src/` 是主题值的明文源码。`build.py` 以固定时间戳确定性打包，产物 zip 恰含 `module.prop`、`action.sh`、`uninstall.sh`、`framework-res.payload` 与 `webroot/` 三个文件（`index.html`、`kernelsu.js`、`LICENSE-kernelsu.txt`），共七个文件。已有主题文件时原文件备份到 `/data/adb/lockscreen-boot-gate-fix/`（只写一次，模块更新不清）。
+模块源码在 `module/`。RRO 源码在 `module/payload-src/`（`AndroidManifest.xml` + `res/values/integers.xml`，包名 `org.mitnc.bootgate.overlay`、targetSdk 28、isStatic、priority 100、hasCode=false），构建后以固定发布密钥自签 v1+v2，私钥不进仓库。签名证书 SHA-256：`d79c05d29d7419202e0ab7a38950f0c926434d3bb836fdc3cc09695c7abd6515`。`build.py` 校验 payload 哈希后确定性打包两版：v2.1 恰含 `module.prop`、`action.sh`、`uninstall.sh`、`bootgate-overlay.payload`、`framework-res.payload`（主题层回滚）与 `webroot/` 三个文件，共八个；v1.3 源码在 `variants/theme-1.3/`，恰含七个文件（无 RRO payload）。
 
 ## 许可证
 

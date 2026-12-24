@@ -10,7 +10,9 @@
 
 ## 版本说明
 
-- **v2.1（versionCode 6，RRO 线，主推）**：主题层回滚改真合并（保留其他主题值），合并打包零依赖 `zip` 工具。
+- **v2.2（versionCode 8，RRO 线，主推）**：即修即走，卸载清残留（备份目录/锁/临时文件）只留修复；恢复原厂先点页面「移除修复（恢复原厂）」再卸载。
+- **v2.1（versionCode 6）**：主题层回滚改真合并（保留其他主题值），合并打包零依赖 `zip` 工具。
+- **v1.4（versionCode 7，主题线）**：即修即走，卸载清残留只留修复，备份删后重装移除无法恢复原主题值；完整恢复原厂先点页面「移除修复（恢复原厂）」再卸载。
 - **v1.3（versionCode 5，主题线热修）**：修 v1.2 在部分设备（busybox 无 `zip` applet）上一键修复报 `zip: applet not found`、合并打包失败的问题；合并改纯 shell/awk 写 stored zip，不再依赖 `zip` 工具，`unzip` 多候选探测兜底。适合 RRO 查门不过或不想写分区的设备。
 
 ## 安装、检测与卸载
@@ -22,7 +24,7 @@
 
 状态三态：未装 / 已写入待重启 / 生效中，另有失效报告。检测只读（文件哈希 + overlay 注册状态）。
 
-卸载模块即删除 RRO（只删哈希一致的文件），重启后退回原厂 5 秒。
+卸载模块清残留（备份目录 `/data/adb/lockscreen-boot-gate-fix`、锁、临时文件），只留修复本身（RRO/主题文件数值不删），即修即走。主题线注意：备份随卸载删除，之后重装点移除无法恢复原主题值，只能删修复数值。要完整恢复原厂，顺序是：先在模块页面点「移除修复（恢复原厂）」，重启确认退回原厂 5 秒，再卸载模块。模块的禁用开关对已写入文件无效，禁用不等于移除。
 
 ## 查门（任一不过一字不写）
 
@@ -37,7 +39,7 @@ snapshot 合并中、verity 设备在位、overlay 登记配置 `config.xml` 存
 ## 已知限制（请先读）
 
 - 本 RRO 的 targetSdk 为 28，靠的是系统对旧式静态 RRO 不查 overlayable 登记的**遗留行为，不是官方承诺**；ROM 大更新后可能失效，失效时点 Action 检测会报告。
-- 刷机/OTA 后 RRO 可能被清掉或分区校验变化，刷完重跑一次 Action 即可；增量 OTA 前建议先卸载模块。
+- 刷机/OTA 后 RRO 可能被清掉或分区校验变化，刷完重跑一次 Action 即可；增量 OTA 前建议先在页面移除修复。
 - 壁纸先于完整锁屏一闪而过是内容层时序问题，本模块不处理这一项。
 - 适用于 HyperOS 且落点目录为 mi_ext 的 product/overlay 的机型；查门不过会中止不写。
 
@@ -48,12 +50,16 @@ snapshot 合并中、verity 设备在位、overlay 登记配置 `config.xml` 存
 ```sh
 mount -o remount,rw /mnt/vendor/mi_ext
 rm -f /mnt/vendor/mi_ext/product/overlay/BootGateOverlay.apk
+rm -f /data/system/theme/framework-res
+rm -rf /data/adb/lockscreen-boot-gate-fix
 sync
 ```
 
+三条分别是 RRO 落点、主题层文件、备份目录；手动删除后重启退回原厂。注意主题文件若含其他主题值，整删会连带清掉那些值，优先用页面移除按钮（会恢复备份）。
+
 ## 源码与打包
 
-模块源码在 `module/`。RRO 源码在 `module/payload-src/`（`AndroidManifest.xml` + `res/values/integers.xml`，包名 `org.mitnc.bootgate.overlay`、targetSdk 28、isStatic、priority 100、hasCode=false），构建后以固定发布密钥自签 v1+v2，私钥不进仓库。签名证书 SHA-256：`d79c05d29d7419202e0ab7a38950f0c926434d3bb836fdc3cc09695c7abd6515`。`build.py` 校验 payload 哈希后确定性打包两版：v2.1 恰含 `module.prop`、`action.sh`、`uninstall.sh`、`bootgate-overlay.payload`、`framework-res.payload`（主题层回滚）与 `webroot/` 三个文件，共八个；v1.3 源码在 `variants/theme-1.3/`，恰含七个文件（无 RRO payload）。
+模块源码在 `module/`。RRO 源码在 `module/payload-src/`（`AndroidManifest.xml` + `res/values/integers.xml`，包名 `org.mitnc.bootgate.overlay`、targetSdk 28、isStatic、priority 100、hasCode=false），构建后以固定发布密钥自签 v1+v2，私钥不进仓库。签名证书 SHA-256：`d79c05d29d7419202e0ab7a38950f0c926434d3bb836fdc3cc09695c7abd6515`。`build.py` 校验 payload 哈希后确定性打包两版：v2.2 恰含 `module.prop`、`action.sh`、`uninstall.sh`、`bootgate-overlay.payload`、`framework-res.payload`（主题层回滚）与 `webroot/` 三个文件，共八个；v1.4 源码在 `variants/theme-1.4/`，恰含七个文件（无 RRO payload）。
 
 ## 许可证
 

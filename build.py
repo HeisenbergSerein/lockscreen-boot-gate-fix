@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""确定性打包两版：v2.1 RRO 线（module/，八文件）与 v1.3 主题线热修
-（variants/theme-1.3/，七文件）。RRO payload 由 payload-src/ 源码构建并以
+"""确定性打包两版：v2.2 RRO 线（module/，八文件）与 v1.4 主题线
+（variants/theme-1.4/，七文件）。RRO payload 由 payload-src/ 源码构建并以
 固定发布密钥自签（v1+v2），私钥不进仓库；build.py 只校验其哈希后打包。
-v1.3 versionCode=5、2.1 versionCode=6，递增避免降级混乱。"""
+v1.4 versionCode=7、2.2 versionCode=8，递增避免降级混乱。"""
 import hashlib
 import io
 import zipfile
@@ -38,7 +38,7 @@ def main():
     print("rro payload sha256", RRO_SHA)
     web = ROOT / "module" / "webroot"
     outs = [
-        ("lockscreen-boot-gate-fix-2.1.zip", [
+        ("lockscreen-boot-gate-fix-2.2.zip", [
             ("module.prop", (ROOT / "module" / "module.prop").read_bytes()),
             ("action.sh", (ROOT / "module" / "action.sh").read_bytes(), 0o100770),
             ("uninstall.sh", (ROOT / "module" / "uninstall.sh").read_bytes(), 0o100770),
@@ -48,12 +48,12 @@ def main():
             ("webroot/kernelsu.js", (web / "kernelsu.js").read_bytes()),
             ("webroot/LICENSE-kernelsu.txt", (web / "LICENSE-kernelsu.txt").read_bytes()),
         ]),
-        ("lockscreen-boot-gate-fix-1.3.zip", [
-            ("module.prop", (ROOT / "variants/theme-1.3/module.prop").read_bytes()),
-            ("action.sh", (ROOT / "variants/theme-1.3/action.sh").read_bytes(), 0o100770),
-            ("uninstall.sh", (ROOT / "variants/theme-1.3/uninstall.sh").read_bytes(), 0o100770),
+        ("lockscreen-boot-gate-fix-1.4.zip", [
+            ("module.prop", (ROOT / "variants/theme-1.4/module.prop").read_bytes()),
+            ("action.sh", (ROOT / "variants/theme-1.4/action.sh").read_bytes(), 0o100770),
+            ("uninstall.sh", (ROOT / "variants/theme-1.4/uninstall.sh").read_bytes(), 0o100770),
             ("framework-res.payload", theme_payload),
-            ("webroot/index.html", (ROOT / "variants/theme-1.3/webroot/index.html").read_bytes()),
+            ("webroot/index.html", (ROOT / "variants/theme-1.4/webroot/index.html").read_bytes()),
             ("webroot/kernelsu.js", (web / "kernelsu.js").read_bytes()),
             ("webroot/LICENSE-kernelsu.txt", (web / "LICENSE-kernelsu.txt").read_bytes()),
         ]),
